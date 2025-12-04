@@ -17,3 +17,12 @@ export function stringifyJSON(obj: Object) {
     typeof value === "bigint" ? value.toString() : value
   );
 }
+
+export function timestampToISO(timestamp: {
+  seconds: bigint;
+  nanos: number;
+}): string {
+  const ms =
+    Number(timestamp.seconds) * 1000 + Math.floor(timestamp.nanos / 1000000);
+  return new Date(ms).toISOString();
+}

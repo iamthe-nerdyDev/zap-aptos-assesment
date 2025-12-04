@@ -1,156 +1,75 @@
 import { type Database as DatabaseType } from "better-sqlite3";
 //@ts-ignore
 import { Transaction } from "@aptos-labs/aptos-protos/dist/esm/index.aptos.transaction.v1";
-import { getTime, standardizeAddress, stringifyJSON, toNumber } from "./utils";
-import env from "./env";
+import { standardizeAddress, stringifyJSON, timestampToISO } from "./utils";
 
 export const extractAndSaveEvents = async (
   db: DatabaseType,
   transaction: Transaction
 ) => {
-  if (!transaction.user || !transaction.user.events) {
-    return;
-  }
-
-  for (let i = 0; i < transaction.user.events.length; i++) {
-    const txEvent = transaction.user.events[i];
-    const eventType = (txEvent.typeStr || "").split("::");
-    if (eventType.length < 3) {
-      continue;
-    }
-
-    const eventTypeAddr = standardizeAddress(eventType[0]);
-    if (
-      `${eventTypeAddr}::${eventType[1]}::${eventType[2]}` ===
-      `${env.CONTRACT_ADDRESS}::vault::MintEvent`
-    ) {
-      if (!txEvent.data) {
-        console.error(`MintEvent has no data: ${JSON.stringify(txEvent)}`);
-        continue;
-      }
-
-      const eventData: {
-        to: string;
-        amount: string;
-      } = JSON.parse(txEvent.data);
-
-      console.debug(`MintEvent data: ${JSON.stringify(eventData)}`);
-
-      const recipientAddr = standardizeAddress(eventData.to);
-      const amount = eventData.amount;
-      const timestamp = getTime();
-
-      db.prepare(
-        `
-        INSERT INTO mints(
-          transaction_version,
-          mint_to,
-          amount,
-          metadata,
-          creation_timestamp
-        ) VALUES(?, ?, ?, ?, ?)
-        `
-      ).run(
-        toNumber(transaction.version),
-        recipientAddr,
-        amount,
-        stringifyJSON(transaction),
-        timestamp
-      );
-    }
-
-    if (
-      `${eventTypeAddr}::${eventType[1]}::${eventType[2]}` ===
-      `${env.CONTRACT_ADDRESS}::vault::DepositEvent`
-    ) {
-      if (!txEvent.data) {
-        console.error(`DepositEvent has no data: ${JSON.stringify(txEvent)}`);
-        continue;
-      }
-
-      const eventData: {
-        user: string;
-        amount: string;
-        new_vault_balance: string;
-      } = JSON.parse(txEvent.data);
-      console.debug(`DepositEvent data: ${JSON.stringify(eventData)}`);
-
-      const depositorAddr = standardizeAddress(eventData.user);
-      const amount = eventData.amount;
-      const newBalance = eventData.new_vault_balance;
-      const timestamp = getTime();
-      const balanceBefore = (BigInt(newBalance) - BigInt(amount)).toString();
-
-      db.prepare(
-        `
-        INSERT INTO vault_changes(
-          transaction_version,
-          user,
-          amount,
-          action,
-          balance_before,
-          balance_after,
-          metadata,
-          creation_timestamp
-        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-        `
-      ).run(
-        toNumber(transaction.version),
-        depositorAddr,
-        amount,
-        "deposit",
-        balanceBefore,
-        newBalance,
-        stringifyJSON(transaction),
-        timestamp
-      );
-    }
-
-    if (
-      `${eventTypeAddr}::${eventType[1]}::${eventType[2]}` ===
-      `${env.CONTRACT_ADDRESS}::vault::WithdrawEvent`
-    ) {
-      if (!txEvent.data) {
-        console.error(`WithdrawEvent has no data: ${JSON.stringify(txEvent)}`);
-        continue;
-      }
-
-      const eventData: {
-        to: string;
-        amount: string;
-        new_vault_balance: string;
-      } = JSON.parse(txEvent.data);
-      console.debug(`WithdrawEvent data: ${JSON.stringify(eventData)}`);
-
-      const recipientAddr = standardizeAddress(eventData.to);
-      const amount = eventData.amount;
-      const newBalance = eventData.new_vault_balance;
-      const timestamp = getTime();
-      const balanceBefore = (BigInt(newBalance) + BigInt(amount)).toString();
-
-      db.prepare(
-        `
-        INSERT INTO vault_changes(
-          transaction_version,
-          user,
-          amount,
-          action,
-          balance_before,
-          balance_after,
-          metadata,
-          creation_timestamp
-        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-        `
-      ).run(
-        toNumber(transaction.version),
-        recipientAddr,
-        amount,
-        "withdrawal",
-        balanceBefore,
-        newBalance,
-        stringifyJSON(transaction),
-        timestamp
-      );
-    }
-  }
+  db.prepare(
+    `
+    INSERT INTO transactions (
+      transaction_version,
+      timestamp,
+      success,
+      gas_used,
+      gas_unit_price,
+      max_gas_amount,
+      vm_status,
+      metadata,
+      changes,
+      events,
+      epoch,
+      block_height,
+      sender,
+      module_address,
+      module_name,
+      module_entry_function_id_str,
+      function_type_arguments,
+      function_arguments,
+      signature
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+  ).run(
+    transaction.version.toString(),
+    timestampToISO(transaction.timestamp),
+    transaction.info.success === true ? 1 : 0,
+    transaction.info.gasUsed.toString(),
+    transaction.user?.request?.gasUnitPrice?.toString() ?? null,
+    transaction.user?.request?.maxGasAmount?.toString() ?? null,
+    transaction.info.vmStatus,
+    stringifyJSON(transaction),
+    transaction.info?.changes ? stringifyJSON(transaction.info.changes) : null,
+    transaction.user?.events ? stringifyJSON(transaction.user.events) : null,
+    transaction.epoch.toString(),
+    transaction.blockHeight.toString(),
+    transaction.user?.request?.sender
+      ? standardizeAddress(transaction.user.request.sender)
+      : null,
+    transaction.user?.request?.payload?.entryFunctionPayload?.function?.module
+      ?.address
+      ? standardizeAddress(
+          transaction.user.request.payload.entryFunctionPayload.function.module
+            .address
+        )
+      : null,
+    transaction.user?.request?.payload?.entryFunctionPayload?.function?.module
+      ?.name ?? null,
+    transaction.user?.request?.payload?.entryFunctionPayload
+      ?.entryFunctionIdStr ?? null,
+    transaction.user?.request?.payload?.entryFunctionPayload?.typeArguments
+      ? stringifyJSON(
+          transaction.user.request.payload.entryFunctionPayload.typeArguments
+        )
+      : null,
+    transaction.user?.request?.payload?.entryFunctionPayload?.arguments
+      ? stringifyJSON(
+          transaction.user.request.payload.entryFunctionPayload.arguments
+        )
+      : null,
+    transaction.user?.request?.signature
+      ? stringifyJSON(transaction.user.request.signature)
+      : null
+  );
 };

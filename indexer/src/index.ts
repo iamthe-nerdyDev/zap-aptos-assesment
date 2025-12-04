@@ -22,26 +22,26 @@ async function* streamAndPersistTransactions({
     `);
 
   db.exec(`
-        CREATE TABLE IF NOT EXISTS mints (
-            transaction_version INTEGER NOT NULL,
-            mint_to TEXT NOT NULL,
-            amount TEXT NOT NULL,
+        CREATE TABLE IF NOT EXISTS transactions (
+            transaction_version TEXT NOT NULL,
+            timestamp TIMESTAMP NOT NULL,
+            success INTEGER NOT NULL,
+            gas_used TEXT NOT NULL,
+            vm_status TEXT NOT NULL,
             metadata JSON NOT NULL,
-            creation_timestamp INTEGER NOT NULL,
-            PRIMARY KEY (transaction_version)
-        )
-    `);
-
-  db.exec(`
-        CREATE TABLE IF NOT EXISTS vault_changes (
-            transaction_version INTEGER NOT NULL,
-            user TEXT NOT NULL,
-            amount TEXT NOT NULL,
-            action TEXT NOT NULL CHECK(action IN ('deposit', 'withdrawal')),
-            balance_before TEXT NOT NULL,
-            balance_after TEXT NOT NULL,
-            metadata JSON NOT NULL,
-            creation_timestamp INTEGER NOT NULL,
+            epoch TEXT NOT NULL,
+            block_height TEXT NOT NULL,
+            changes JSON NULL,
+            events JSON NULL,
+            gas_unit_price TEXT NULL,
+            max_gas_amount TEXT NULL,
+            sender TEXT NULL,
+            module_address TEXT NULL,
+            module_name TEXT NULL,
+            module_entry_function_id_str TEXT NULL,
+            function_type_arguments JSON NULL,
+            function_arguments JSON NULL,
+            signature JSON NULL,
             PRIMARY KEY (transaction_version)
         )
     `);
@@ -63,8 +63,9 @@ async function* streamAndPersistTransactions({
     yield streamOutput;
 
     if (streamOutput.type === "data") {
-      for (const transaction of streamOutput.transactions)
+      for (const transaction of streamOutput.transactions) {
         extractAndSaveEvents(db, transaction);
+      }
 
       const lastSuccessTx =
         streamOutput.transactions[streamOutput.transactions.length - 1];
